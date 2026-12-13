@@ -2,7 +2,7 @@
 
 CONTAINER_LOG_DIR="/var/log/remnanode"
 DEFAULT_APP_PORT="9977"
-NODE_VERSIONS=("latest" "dev" "2.8.0" "2.7.0")
+NODE_VERSIONS=("latest" "3.4.3" "3.2.2" "2.8.0")
 DOCKER_FP="9DC858229FC7DD38854AE2D88D81803C0EBFCD88"
 
 NODE_DIR=""; NGINX_DIR=""; SITE_DIR=""; CORE_DIR=""; LOG_DIR=""; CORE_BIN=""
@@ -483,7 +483,53 @@ find_node_container() {
         | awk -v alias="${IMAGE_ALIAS:-}" '$2 ~ /remnawave\/node/ || (alias != "" && $2 == alias) {print $1; exit}' || true
 }
 
+node_label() { docker inspect -f "{{index .Config.Labels \"$2\"}}" "$1" 2>/dev/null; }
+
 compose_image() { sed -n 's/^[[:space:]]*image:[[:space:]]*//p' "$1" 2>/dev/null | head -n1 | tr -d "\"'"; }
+
+compose_add_volume() {
+    awk -v svc="$2" -v item="$3" '
+        function indent(s) { match(s, /^ */); return RLENGTH }
+        function blank(s) { return s ~ /^[[:space:]]*(#.*)?$/ }
+        function pad(n,  s) { s = ""; while (n-- > 0) s = s " "; return s }
+        { line[NR] = $0 }
+        END {
+            lvl = -1
+            for (i = 1; i <= NR; i++) {
+                if (line[i] ~ /^services:[[:space:]]*(#.*)?$/) { inside = 1; continue }
+                if (!inside || blank(line[i])) continue
+                if (indent(line[i]) == 0) break
+                if (lvl < 0) lvl = indent(line[i])
+                if (indent(line[i]) == lvl && line[i] ~ ("^ *" svc ":[[:space:]]*(#.*)?$")) { s = i; break }
+            }
+            if (!s) exit 2
+            last = s; key = -1
+            for (i = s + 1; i <= NR; i++) {
+                if (blank(line[i])) continue
+                if (indent(line[i]) <= lvl) break
+                if (key < 0) key = indent(line[i])
+                if (indent(line[i]) == key && line[i] ~ /^ *volumes:/) {
+                    if (line[i] !~ /^ *volumes:[[:space:]]*(#.*)?$/) exit 3
+                    vol = i
+                }
+                last = i
+            }
+            if (key < 0) exit 2
+            if (vol) {
+                at = vol; ind = key + 2
+                for (i = vol + 1; i <= last; i++) {
+                    if (blank(line[i])) continue
+                    if (indent(line[i]) == key && line[i] !~ /^ *-/) break
+                    if (line[i] ~ /^ *-/ && !items++) ind = indent(line[i])
+                    at = i
+                }
+                add = pad(ind) "- " item
+            } else {
+                at = last; add = pad(key) "volumes:\n" pad(key + 2) "- " item
+            }
+            for (i = 1; i <= NR; i++) { print line[i]; if (i == at) print add }
+        }' "$1"
+}
 
 node_is_alias() { [ -n "${IMAGE_ALIAS:-}" ] && [ "$(compose_image "$NODE_DIR/docker-compose.yml")" = "$IMAGE_ALIAS" ]; }
 
@@ -608,7 +654,6 @@ ask_node_version() {
     for v in "${NODE_VERSIONS[@]}"; do
         c=""
         [ "$v" = "latest" ] && c="стабильная, рекомендуется"
-        [ "$v" = "dev" ] && c="тестовая ветка"
         items+=("$v|remnawave/node:$v|$c|")
     done
     ui_menu c "Версия образа ноды" -d "${NODE_VERSION:-latest}" "${items[@]}" || return 1

@@ -29,7 +29,8 @@ sudo bash -c "$(curl -fsSL https://raw.githubusercontent.com/Rxxich/remnanode-to
 - **SSL-сертификат** — HTTP-01 или DNS API через acme.sh (Cloudflare, Gcore, Bunny, Selectel, Timeweb,
   Reg.ru, Beget, Yandex Cloud или любой плагин acme.sh, можно wildcard), TLS-ALPN, certbot + Cloudflare
   или свой сертификат. Продление без остановки ноды, напоминания в Telegram.
-- **Ядро Xray (Jolymmiles)** — установка, обновление с проверкой SHA-256, откат.
+- **Ядро Xray (Jolymmiles)** — установка, обновление с проверкой SHA-256, откат. Подключается и к ноде,
+  поставленной без этого скрипта: том дописывается в её docker-compose.
 - **Обновить Remnanode и nginx** — nginx обновляется всегда, нода — только с тегом `latest` или `dev`.
 - **Firewall (ufw)**, логи Xray с ротацией, заглушка сайта, IPv6, скрытный режим (нейтральные имена
   контейнеров и каталогов).

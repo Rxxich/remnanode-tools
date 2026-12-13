@@ -117,7 +117,7 @@ _ui_readkey() {
 ui_key() { _ui_readkey; echo "$UI_KEY"; }
 
 ui_logo() {
-    local grad=(51 45 39 33 63 99) i=0 line out=$'\e[H\e[2J\n'
+    local grad=(51 45 39 33 63 99) i=0 line out=$'\e[H\e[2J\e[3J\n'
     local art=(
         '██████╗ ███████╗███╗   ███╗███╗   ██╗ █████╗ '
         '██╔══██╗██╔════╝████╗ ████║████╗  ██║██╔══██╗'
