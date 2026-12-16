@@ -101,7 +101,7 @@ BEGIN {
     room = w - 8 - 2 - 9 - 17 - aw - 5
     if (room < 16) room = 16
     afmt = "%-" aw "s"
-    printf "%s%s%s%s%s%s%s%s%s%s\n", dim, "время", sp(5), "ID", sp(7), "IP", sp(15), "провайдер", sp(aw - 7), "куда" rst
+    print dim "время" sp(5) "ID" sp(7) "IP" sp(15) "провайдер" sp(aw - 7) "куда" rst; fflush()
 }
 {
     if (!parse()) next
@@ -109,15 +109,15 @@ BEGIN {
     else if (flt != "" && IP != flt && index(tolower(HOST), flt) == 0) next
     a = sprintf(afmt, cut(asn_name(IP), aw))
     if (ST != "accepted") {
-        printf "%s%s%s  %s✗%s        %-16s %s%s%s  %s%s%s\n", dim, TIME, rst, er, rst, IP, dim, a, rst, er, cut(WHY, room), rst
-        fflush(); next
+        print sprintf("%s%s%s  %s✗%s        %-16s %s%s%s  %s%s%s", dim, TIME, rst, er, rst, IP, dim, a, rst, er, cut(WHY, room), rst); fflush()
+        next
     }
     id = EM == "" ? "-" : "#" EM
     d = dest()
-    printf "%s%s%s  %s%s%-9s%s%-16s %s%s%s  %s→%s %s", dim, TIME, rst, acc2, b, cut(id, 8), rst, IP, dim, a, rst, acc, rst, cut(d, room)
+    s = sprintf("%s%s%s  %s%s%-9s%s%-16s %s%s%s  %s→%s %s", dim, TIME, rst, acc2, b, cut(id, 8), rst, IP, dim, a, rst, acc, rst, cut(d, room))
     tag = OUT; if (IN != "") tag = IN " > " OUT
-    if (tag != "" && room - length(d) >= length(tag) + 3) printf "  %s%s%s", mut, tag, rst
-    printf "\n"; fflush()
+    if (tag != "" && room - length(d) >= length(tag) + 3) s = s "  " mut tag rst
+    print s; fflush()
 }
 '
 
