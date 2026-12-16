@@ -21,7 +21,7 @@ unset _f
 STEP_PID=""
 MENU_CACHE=""
 on_exit() { ui_cleanup; [ -n "$MENU_CACHE" ] && rm -f "$MENU_CACHE"; }
-on_int()  { [ -n "${STEP_PID:-}" ] && kill "$STEP_PID" 2>/dev/null; ui_cleanup; printf '\n'; exit 130; }
+on_int()  { [ -n "${STEP_PID:-}" ] && ui_kill_tree "$STEP_PID"; ui_cleanup; printf '\n'; exit 130; }
 
 kit_link_commands() {
     local n l

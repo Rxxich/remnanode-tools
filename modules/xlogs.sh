@@ -356,7 +356,7 @@ xl_choose_source() {
 }
 
 xl_live() {
-    local f flt=""
+    local f flt="" opt=()
     f="$(logs_host_dir)/access.log"
     ui_screen "Логи Xray — в реальном времени"
     if [ ! -f "$f" ]; then
@@ -368,10 +368,13 @@ xl_live() {
     ui_screen "Логи Xray — в реальном времени"
     note "$f${flt:+  ·  фильтр: $flt}  ·  q, Esc или Enter — назад"
     echo
-    tail -n "$([ -n "$flt" ] && echo 5000 || echo 40)" -F "$f" 2>/dev/null > >(LC_ALL=C awk \
-        -v db="$(asn_db)" -v flt="$flt" -v w="$(tput cols 2>/dev/null || echo 100)" \
-        -v dim="$C_DIM" -v rst="$C_RST" -v acc="$C_ACC" -v acc2="$C_ACC2" -v b="$C_B" -v er="$C_ERR" -v mut="$C_MUTED" \
-        "$XL_AWK$XL_LIVE") &
+    [[ "$(awk -W version 2>&1 | head -n1)" == mawk* ]] && opt=(-W interactive)
+    (
+        tail -n "$([ -n "$flt" ] && echo 5000 || echo 40)" -F "$f" 2>/dev/null | LC_ALL=C awk "${opt[@]}" \
+            -v db="$(asn_db)" -v flt="$flt" -v w="$(( ${UI_COLS:-100} - 1 ))" \
+            -v dim="$C_DIM" -v rst="$C_RST" -v acc="$C_ACC" -v acc2="$C_ACC2" -v b="$C_B" -v er="$C_ERR" -v mut="$C_MUTED" \
+            "$XL_AWK$XL_LIVE"
+    ) &
     ui_follow $!
 }
 

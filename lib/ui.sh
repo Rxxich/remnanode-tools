@@ -22,9 +22,12 @@ ui_init() {
 }
 
 ui_resize() {
-    local c r
-    c=$(tput cols 2>/dev/null || echo 80)
-    r=$(tput lines 2>/dev/null || echo 24)
+    local s c r
+    s=$(stty size <&"${UI_FD:-0}" 2>/dev/null)
+    r="${s% *}"; c="${s#* }"
+    [[ "$c" =~ ^[1-9][0-9]*$ ]] || c=$(tput cols 2>/dev/null || echo 80)
+    [[ "$r" =~ ^[1-9][0-9]*$ ]] || r=$(tput lines 2>/dev/null || echo 24)
+    UI_COLS="${c:-80}"
     UI_ROWS="${r:-24}"
     UI_W=$(( ${c:-80} - 2 ))
     [ "$UI_W" -gt 78 ] && UI_W=78
@@ -197,6 +200,15 @@ ui_ago() {
     fi
 }
 
+ui_kill_tree() {
+    local kids
+    kids=$(cat "/proc/$1/task/$1/children" 2>/dev/null)
+    [ -n "$kids" ] || kids=$(pgrep -P "$1" 2>/dev/null | paste -sd' ')
+    # shellcheck disable=SC2086
+    kill $kids "$1" 2>/dev/null
+    return 0
+}
+
 ui_follow() {
     local pid="$1"
     STEP_PID="$pid"
@@ -206,7 +218,7 @@ ui_follow() {
         case "$UI_KEY" in esc|enter|left|ch:q|ch:Q|eof) break ;; esac
     done
     ui_keys_off
-    kill "$pid" 2>/dev/null
+    ui_kill_tree "$pid"
     wait "$pid" 2>/dev/null
     STEP_PID=""
     printf '\n'
