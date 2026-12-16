@@ -7,6 +7,8 @@ UI_KEY=""
 UI_N=0
 UI_LINE=""
 UI_LAST="ok"
+UI_ALT=0
+UI_TMP=""
 
 ui_back() { [ "$UI_LAST" = "back" ]; }
 
@@ -37,6 +39,8 @@ ui_resize() {
 }
 
 ui_cleanup() {
+    [ "$UI_ALT" = 1 ] && { printf '\e[?1007l\e[?1049l' 2>/dev/null; UI_ALT=0; }
+    [ -n "$UI_TMP" ] && { rm -rf "$UI_TMP"; UI_TMP=""; }
     printf '\e[?25h' 2>/dev/null || true
     stty echo icanon <&"${UI_FD:-0}" 2>/dev/null || true
 }
@@ -92,8 +96,11 @@ _ui_row() {
 }
 
 _ui_readkey() {
-    local k="" r="" m=""
-    if ! IFS= read -rsn1 k <&"$UI_FD"; then UI_KEY=eof; return 0; fi
+    local k="" r="" m="" rc=0 wait=()
+    [ -n "${1:-}" ] && wait=(-t "$1")
+    IFS= read -rsn1 "${wait[@]}" k <&"$UI_FD" || rc=$?
+    if [ "$rc" -gt 128 ]; then UI_KEY=none; return 0; fi
+    if [ "$rc" -ne 0 ]; then UI_KEY=eof; return 0; fi
     case "$k" in
         $'\e')
             IFS= read -rsn2 -t 0.05 r <&"$UI_FD" || true
@@ -171,16 +178,131 @@ ui_box_bottom() { local r; _ui_box_bottom r; printf '%s\n' "$r"; }
 ui_box_sep()    { local r; _ui_box_sep r "${1:-}"; printf '%s\n' "$r"; }
 ui_box_line()   { local r; _ui_row r " ${1:-}"; printf '%s\n' "$r"; }
 
-ui_cols() {
-    local out="" s
+_ui_cols() {
+    local __cv="$1" __co="" __cs; shift
     while [ $# -gt 1 ]; do
-        _ui_pad s "$2" "$1"
-        [ "$UI_N" -ge "$1" ] && s+=" "
-        out+="$s"; shift 2
+        _ui_pad __cs "$2" "$1"
+        [ "$UI_N" -ge "$1" ] && __cs+=" "
+        __co+="$__cs"; shift 2
     done
-    out+="$1"
-    _ui_cut s "$out" $(( UI_W - 6 ))
-    printf '%s' "$s"
+    __co+="${1:-}"
+    _ui_cut "$__cv" "$__co" $(( UI_W - 6 ))
+}
+
+ui_cols() { local r; _ui_cols r "$@"; printf '%s' "$r"; }
+
+_ui_fields() {
+    local __fv="$1" __ff=() __fa=() __fi=0; shift
+    IFS='|' read -r -a __ff <<<"$1"; shift
+    while [ $# -gt 1 ]; do __fa+=("$1" "${__ff[__fi]:-}"); __fi=$(( __fi + 1 )); shift 2; done
+    __fa+=("${__ff[__fi]:-}")
+    _ui_cols "$__fv" "${__fa[@]}"
+}
+
+_ui_num() {
+    local __ns="$2" __nr=""
+    while [ "${#__ns}" -gt 3 ]; do __nr=" ${__ns: -3}$__nr"; __ns="${__ns:0:${#__ns}-3}"; done
+    printf -v "$1" '%s%s' "$__ns" "$__nr"
+}
+
+ui_num() { local r; _ui_num r "$1"; printf '%s' "$r"; }
+
+_ui_view_frame() {
+    local status="$1" foot="$2" frame="" EL=$'\r\e[2K' s r i last rows=()
+    _ui_cut s "$ttl" $(( UI_W - 12 ))
+    _ui_box_top r "$s"; frame+=$'\e[H'"$EL"$'\n'"$EL$r"$'\n'
+    _ui_cols s "${cols[@]}"; _ui_row r " ${C_DIM}$s${C_RST}"; frame+="$EL$r"$'\n'
+    if [ "$n" -eq 0 ]; then
+        _ui_row r "   ${C_DIM}ничего не найдено${C_RST}"; frame+="$EL$r"$'\n'
+    else
+        last=$(( top + h )); [ "$last" -gt "$n" ] && last=$n
+        mapfile -t rows < <(sed -n "$(( top + 1 )),${last}p;${last}q" "$cur")
+        for i in "${!rows[@]}"; do
+            _ui_fields s "${rows[$i]}" "${cols[@]}"; _ui_row r " $s"; frame+="$EL$r"$'\n'
+        done
+    fi
+    _ui_box_bottom r; frame+="$EL$r"$'\n'
+    _ui_cut s "$status" $(( UI_COLS - 5 )); frame+="$EL    ${C_ACC2}$s${C_RST}"$'\n'
+    _ui_cut s "$foot" $(( UI_COLS - 5 )); frame+="$EL    ${C_DIM}$s${C_RST}"$'\e[J'
+    printf '%s' "$frame"
+}
+
+_ui_view_status() {
+    local a b t
+    if [ "$n" -eq 0 ]; then a=0; b=0; else a=$(( top + 1 )); b=$(( top + h > n ? n : top + h )); fi
+    _ui_num a "$a"; _ui_num b "$b"; _ui_num t "$n"
+    status="$a–$b из $t"
+    [ -n "$flt" ] && { _ui_num t "$tot"; status="фильтр «$flt»: $status  ·  всего $t"; }
+}
+
+_ui_view_filter() {
+    local status="фильтр: часть адреса, IP, ID или дату  ·  Enter — применить, пустой — сбросить"
+    _ui_view_frame "$status" ""
+    printf '\r\e[2K\e[?25h'
+    if _ui_line_edit "$1"; then
+        flt="${UI_LINE#"${UI_LINE%%[![:space:]]*}"}"; flt="${flt%"${flt##*[![:space:]]}"}"
+        if [ -n "$flt" ]; then
+            LC_ALL=C grep -aiF -- "$flt" "$all" >"$UI_TMP/found"
+            cur="$UI_TMP/found"; n=$(wc -l <"$cur")
+        else
+            cur="$all"; n=$tot
+        fi
+        top=0; [ "$from_end" = 1 ] && top=$n
+    fi
+    printf '\e[?25l'
+    stty -echo -icanon min 1 time 0 <&"$UI_FD" 2>/dev/null
+}
+
+ui_view() {
+    local from_end=0 ttl cols all cur tot n top=0 h max flt="" status shown="" line s
+    local foot="↑↓ PgUp PgDn Home End — листать   начни печатать — фильтр   Esc — назад"
+    [ "${1:-}" = "-e" ] && { from_end=1; shift; }
+    ttl="$1"; shift; cols=("$@")
+    UI_TMP=$(mktemp -d); all="$UI_TMP/all"; cur="$all"
+    cat >"$all"
+    tot=$(wc -l <"$all"); n=$tot
+    if ! ui_has_tty; then
+        ui_box_top "$ttl"
+        ui_box_line "${C_DIM}$(ui_cols "${cols[@]}")${C_RST}"
+        while IFS= read -r line; do _ui_fields s "$line" "${cols[@]}"; ui_box_line "$s"; done <"$all"
+        ui_box_bottom
+        rm -rf "$UI_TMP"; UI_TMP=""
+        UI_LAST=back
+        return 0
+    fi
+    [ "$from_end" = 1 ] && top=$n
+    printf '\e[?1049h\e[?1007h\e[?25l'; UI_ALT=1
+    stty -echo -icanon min 1 time 0 <&"$UI_FD" 2>/dev/null
+    while true; do
+        h=$(( UI_ROWS - 7 )); [ "$h" -lt 3 ] && h=3
+        max=$(( n - h )); [ "$max" -lt 0 ] && max=0
+        [ "$top" -gt "$max" ] && top=$max
+        [ "$top" -lt 0 ] && top=0
+        if [ "$shown" != "$top:$n:$flt:$UI_ROWS:$UI_COLS" ] && ! read -r -t 0 <&"$UI_FD" 2>/dev/null; then
+            _ui_view_status
+            _ui_view_frame "$status" "$foot"
+            shown="$top:$n:$flt:$UI_ROWS:$UI_COLS"
+        fi
+        _ui_readkey 1
+        case "$UI_KEY" in
+            up)          top=$(( top - 1 )) ;;
+            down)        top=$(( top + 1 )) ;;
+            pgup)        top=$(( top - h )) ;;
+            pgdn|space)  top=$(( top + h )) ;;
+            home)        top=0 ;;
+            end)         top=$max ;;
+            ch:/)        _ui_view_filter ""; shown="" ;;
+            ch:*)        _ui_view_filter "${UI_KEY#ch:}"; shown="" ;;
+            esc)
+                [ -z "$flt" ] && break
+                flt=""; cur="$all"; n=$tot; top=0; [ "$from_end" = 1 ] && top=$n ;;
+            enter|left|eof) break ;;
+        esac
+    done
+    stty echo icanon <&"$UI_FD" 2>/dev/null
+    printf '\e[?25h\e[?1007l\e[?1049l'; UI_ALT=0
+    rm -rf "$UI_TMP"; UI_TMP=""
+    UI_LAST=back
 }
 
 _ui_size() {

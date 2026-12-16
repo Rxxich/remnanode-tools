@@ -102,6 +102,8 @@ function parse(   s, d, i, j, det) {
 }
 function dest() { return HOST (PORT != "" ? ":" PORT : "") }
 function when(s) { return substr(s, 9, 2) "." substr(s, 6, 2) " " substr(s, 12, 5) }
+function stamp() { return substr(DATE, 9, 2) "." substr(DATE, 6, 2) " " TIME }
+function dash(s) { return s == "" ? "-" : s }
 function num(n,   s, r) {
     s = sprintf("%d", n); r = ""
     while (length(s) > 3) { r = " " substr(s, length(s) - 2) r; s = substr(s, 1, length(s) - 3) }
@@ -217,15 +219,25 @@ XL_IP='
     e = EM == "" ? "-" : EM
     if (!(e in cnt)) { fst[e] = st; ncl++ }
     cnt[e]++; lst[e] = st
+    if (!(HOST in hn)) nh++
     hn[HOST]++; hl[HOST] = st
     rl[n % 15] = st "|" (EM == "" ? "-" : "#" EM) "|" dest()
 }
 END {
-    print "T|" n + 0 "|" first "|" last "|" ncl + 0
+    print "T|" n + 0 "|" first "|" last "|" ncl + 0 "|" nh + 0
     for (e in cnt) print "C|" cnt[e] "|" e "|" fst[e] "|" lst[e]
     for (h in hn) print "H|" hn[h] "|" h "|" hl[h]
     m = n < 15 ? n : 15
     for (i = n - m + 1; i <= n; i++) print "L|" rl[i % 15]
+}
+'
+
+XL_ROWS='
+{
+    if (!parse() || ST != "accepted") next
+    if (mode == "id") { if (EM == id) print stamp() "|" IP "|" dest() (OUT != "" ? "  (" OUT ")" : "") }
+    else if (mode == "host") { if (index(tolower(HOST), q)) print stamp() "|" (EM == "" ? "-" : "#" EM) "|" IP "|" dest() }
+    else if (IP == ip) print stamp() "|" (EM == "" ? "-" : "#" EM) "|" dest()
 }
 '
 
@@ -235,7 +247,7 @@ asn_label() {
     local d n
     if [ -f "$ASN_DIR/stamp" ]; then
         read -r d n <"$ASN_DIR/stamp"
-        printf '%s  %sдиапазонов: %s%s' "$d" "$C_DIM" "$(xl_num "${n:-0}")" "$C_RST"
+        printf '%s  %sдиапазонов: %s%s' "$d" "$C_DIM" "$(ui_num "${n:-0}")" "$C_RST"
     else
         ui_badge_off "не скачана"
     fi
@@ -296,12 +308,6 @@ asn_update() {
     ok "База ASN готова: $(asn_label)"
 }
 
-xl_num() {
-    local s="$1" r=""
-    while [ "${#s}" -gt 3 ]; do r=" ${s: -3}$r"; s="${s:0:${#s}-3}"; done
-    printf '%s%s' "$s" "$r"
-}
-
 xl_when() { local s="$1"; printf '%s.%s %s' "${s:8:2}" "${s:5:2}" "${s:11:5}"; }
 
 xl_set_current() {
@@ -323,6 +329,40 @@ xl_scan() {
 }
 
 xl_fmt() { LC_ALL=C awk -F'|' -v db="$(asn_db)" "$XL_AWK$1"; }
+
+xl_list() { grep "^$2|" <<<"$1" | sort -t'|' -k"$3,$3"nr | xl_fmt "{ print $4 }"; }
+
+xl_head() { ui_box_line "${C_DIM}$(ui_cols "$@")${C_RST}"; }
+
+xl_rows() {
+    local line s
+    while IFS= read -r line; do _ui_fields s "$line" "$@"; ui_box_line "$s"; done
+}
+
+xl_table() {
+    local out="$1" tag="$2" key="$3" fmt="$4" lim="$5"; shift 5
+    xl_head "$@"
+    grep "^$tag|" <<<"$out" | sort -t'|' -k"$key,$key"nr | head -n "$lim" | xl_fmt "{ print $fmt }" | xl_rows "$@"
+}
+
+xl_rest() {
+    local s
+    _ui_cut s "… ещё $1  ·  весь список — в «Показать целиком» ниже" $(( UI_W - 6 ))
+    ui_box_line "${C_DIM}$s${C_RST}"
+}
+
+xl_badge() { printf '%s%s%s' "$C_DIM" "$(ui_num "$1")" "$C_RST"; }
+
+xl_more() {
+    local __mv="$1"; shift
+    [ "$#" -gt 0 ] || return 1
+    echo
+    if ui_menu "$__mv" "Показать целиком" -d "${!__mv:-back}" "$@" "back|Назад в меню логов||" && [ "${!__mv}" != back ]; then
+        return 0
+    fi
+    UI_LAST=back
+    return 1
+}
 
 xl_scan_note() {
     local sz
@@ -405,7 +445,9 @@ xl_live() {
 }
 
 xl_summary() {
-    local out lines ncl nip rej first last noid more id cnt nips lt ip as
+    local out lines ncl nip rej first last noid c="" ext=()
+    local rfmt='"#" $2 "|" num($3) "|" $4 "|" when($5) "|" $6 "|" dash(asn_name($6))'
+    local rcols=(8 ID 10 подключ. 4 IP 12 последнее 16 "основной IP" провайдер)
     ui_screen "Логи Xray — сводка по клиентам"
     xl_scan_note || return 0
     out=$(xl_scan "" "$XL_SUM")
@@ -414,24 +456,27 @@ xl_summary() {
         warn "В «$XL_SRC» нет принятых подключений"
         return 0
     fi
-    ui_box_top "Клиенты — $XL_SRC"
-    ui_kv "Период" "$(xl_when "$first") — $(xl_when "$last")"
-    ui_kv "Клиентов" "${C_B}$ncl${C_RST}  ${C_DIM}подключений $(xl_num "$lines"), IP-адресов $nip, отклонено $(xl_num "$rej")${C_RST}"
-    [ "$noid" -gt 0 ] && ui_kv "Без ID" "$(xl_num "$noid") подключений  ${C_DIM}служебные, без email${C_RST}"
-    ui_box_sep "по числу подключений"
-    ui_box_line "${C_DIM}$(ui_cols 8 ID 10 подключ. 4 IP 12 последнее 16 "основной IP" провайдер)${C_RST}"
-    grep '^R|' <<<"$out" | sort -t'|' -k3,3nr | head -n 40 \
-        | xl_fmt '{ print "#" $2 "|" num($3) "|" $4 "|" when($5) "|" $6 "|" asn_name($6) }' \
-        | while IFS='|' read -r id cnt nips lt ip as; do
-            ui_box_line "$(ui_cols 8 "$id" 10 "$cnt" 4 "$nips" 12 "$lt" 16 "$ip" "${as:--}")"
-        done
-    more=$(( ncl - 40 ))
-    [ "$more" -gt 0 ] && ui_box_line "${C_DIM}… и ещё $more — конкретного клиента ищи через «Поиск по ID»${C_RST}"
-    ui_box_bottom
+    [ "$ncl" -gt 40 ] && ext+=("all|Все клиенты|по числу подключений, фильтр по ID, IP или провайдеру|$(xl_badge "$ncl")")
+    while true; do
+        ui_box_top "Клиенты — $XL_SRC"
+        ui_kv "Период" "$(xl_when "$first") — $(xl_when "$last")"
+        ui_kv "Клиентов" "${C_B}$ncl${C_RST}  ${C_DIM}подключений $(ui_num "$lines"), IP-адресов $nip, отклонено $(ui_num "$rej")${C_RST}"
+        [ "$noid" -gt 0 ] && ui_kv "Без ID" "$(ui_num "$noid") подключений  ${C_DIM}служебные, без email${C_RST}"
+        ui_box_sep "по числу подключений"
+        xl_table "$out" R 3 "$rfmt" 40 "${rcols[@]}"
+        [ "$ncl" -gt 40 ] && xl_rest "$(( ncl - 40 )) клиентов"
+        ui_box_bottom
+        xl_more c "${ext[@]}" || break
+        ui_view "Все клиенты — $XL_SRC" "${rcols[@]}" < <(xl_list "$out" R 3 "$rfmt")
+        ui_screen "Логи Xray — сводка по клиентам"
+    done
 }
 
 xl_by_id() {
-    local id out n first last nip nh ip cnt lt as d o
+    local id out n first last nip nh c="" ext=()
+    local ifmt='$3 "|" num($2) "|" when($4) "|" dash(asn_full($3))' icols=(17 IP 12 подключений 12 последнее провайдер)
+    local hfmt='num($2) "|" when($4) "|" $3' hcols=(12 подключений 12 последнее адрес)
+    local lfmt='when($2) "|" $3 "|" $4 ($5 != "" ? "  (" $5 ")" : "")' lcols=(12 когда 17 IP куда)
     ui_screen "Логи Xray — поиск по ID"
     ui_input id "ID клиента" "" valid_nonempty "то, что в логе после «email:», например 1234" || return 0
     id="${id#\#}"
@@ -442,29 +487,41 @@ xl_by_id() {
         warn "Клиента #$id нет в «$XL_SRC». Другой период — пункт «Источник»."
         return 0
     fi
-    ui_box_top "Клиент #$id — $XL_SRC"
-    ui_kv "Подключений" "${C_B}$(xl_num "$n")${C_RST}  ${C_DIM}с $(xl_when "$first") по $(xl_when "$last")${C_RST}"
-    ui_kv "Разных" "IP-адресов: $nip, сайтов и адресов: $nh"
-    ui_box_sep "с каких IP"
-    ui_box_line "${C_DIM}$(ui_cols 17 IP 12 подключений 12 последнее провайдер)${C_RST}"
-    grep '^I|' <<<"$out" | sort -t'|' -k2,2nr | head -n 15 \
-        | xl_fmt '{ print $3 "|" num($2) "|" when($4) "|" asn_full($3) }' \
-        | while IFS='|' read -r ip cnt lt as; do ui_box_line "$(ui_cols 17 "$ip" 12 "$cnt" 12 "$lt" "${as:--}")"; done
-    ui_box_sep "куда подключался"
-    ui_box_line "${C_DIM}$(ui_cols 12 подключений 12 последнее адрес)${C_RST}"
-    grep '^H|' <<<"$out" | sort -t'|' -k2,2nr | head -n 20 \
-        | xl_fmt '{ print num($2) "|" when($4) "|" $3 }' \
-        | while IFS='|' read -r cnt lt d; do ui_box_line "$(ui_cols 12 "$cnt" 12 "$lt" "$d")"; done
-    [ "$nh" -gt 20 ] && ui_box_line "${C_DIM}… ещё $(( nh - 20 )) адресов${C_RST}"
-    ui_box_sep "последние подключения"
-    ui_box_line "${C_DIM}$(ui_cols 12 когда 17 IP куда)${C_RST}"
-    grep '^L|' <<<"$out" | xl_fmt '{ print when($2) "|" $3 "|" $4 "|" $5 }' \
-        | while IFS='|' read -r lt ip d o; do ui_box_line "$(ui_cols 12 "$lt" 17 "$ip" "$d${o:+  ($o)}")"; done
-    ui_box_bottom
+    [ "$nip" -gt 15 ] && ext+=("ips|Все IP-адреса|с каких IP подключался и чьи это сети|$(xl_badge "$nip")")
+    [ "$nh" -gt 20 ] && ext+=("hosts|Все адреса|куда подключался, по числу подключений|$(xl_badge "$nh")")
+    [ "$n" -gt 15 ] && ext+=("conns|Все подключения|каждое: когда, с какого IP и куда|$(xl_badge "$n")")
+    while true; do
+        ui_box_top "Клиент #$id — $XL_SRC"
+        ui_kv "Подключений" "${C_B}$(ui_num "$n")${C_RST}  ${C_DIM}с $(xl_when "$first") по $(xl_when "$last")${C_RST}"
+        ui_kv "Разных" "IP-адресов: $nip, сайтов и адресов: $nh"
+        ui_box_sep "с каких IP"
+        xl_table "$out" I 2 "$ifmt" 15 "${icols[@]}"
+        [ "$nip" -gt 15 ] && xl_rest "$(( nip - 15 )) IP"
+        ui_box_sep "куда подключался"
+        xl_table "$out" H 2 "$hfmt" 20 "${hcols[@]}"
+        [ "$nh" -gt 20 ] && xl_rest "$(( nh - 20 )) адресов"
+        ui_box_sep "последние подключения"
+        xl_head "${lcols[@]}"
+        grep '^L|' <<<"$out" | xl_fmt "{ print $lfmt }" | xl_rows "${lcols[@]}"
+        ui_box_bottom
+        xl_more c "${ext[@]}" || break
+        case "$c" in
+            ips)   ui_view "Клиент #$id — с каких IP" "${icols[@]}" < <(xl_list "$out" I 2 "$ifmt") ;;
+            hosts) ui_view "Клиент #$id — куда подключался" "${hcols[@]}" < <(xl_list "$out" H 2 "$hfmt") ;;
+            conns)
+                xl_scan_note
+                ui_view -e "Клиент #$id — все подключения" 15 когда 17 IP куда \
+                    < <(xl_scan "email: $id" "$XL_ROWS" -v mode=id -v id="$id") ;;
+        esac
+        ui_screen "Логи Xray — поиск по ID"
+    done
 }
 
 xl_by_host() {
-    local q out n ncl noid nh cnt d e f l ip lt
+    local q out n ncl noid nh c="" ext=()
+    local hfmt='num($2) "|" $3' hcols=(12 подключений адрес)
+    local cfmt='"#" $3 "|" num($2) "|" when($4) "|" when($5) "|" $6' ccols=(9 ID 12 подключений 12 первое 12 последнее IP)
+    local lfmt='when($2) "|" $3 "|" $4 "|" $5' lcols=(12 когда 9 ID 17 IP куда)
     ui_screen "Логи Xray — поиск по сайту"
     ui_input q "Сайт или часть адреса" "" valid_nonempty "например x.com, telegram, googlevideo или 149.154" || return 0
     q="${q,,}"
@@ -475,59 +532,81 @@ xl_by_host() {
         warn "Подключений к «$q» в «$XL_SRC» нет"
         return 0
     fi
-    ui_box_top "«$q» — $XL_SRC"
-    ui_kv "Подключений" "${C_B}$(xl_num "$n")${C_RST}  ${C_DIM}клиентов $ncl, адресов $nh$([ "$noid" -gt 0 ] && echo ", без ID $noid")${C_RST}"
-    ui_box_sep "совпавшие адреса"
-    grep '^H|' <<<"$out" | sort -t'|' -k2,2nr | head -n 8 \
-        | xl_fmt '{ print num($2) "|" $3 }' \
-        | while IFS='|' read -r cnt d; do ui_box_line "$(ui_cols 12 "$cnt" "$d")"; done
-    [ "$nh" -gt 8 ] && ui_box_line "${C_DIM}… ещё $(( nh - 8 )) адресов${C_RST}"
-    if [ "$ncl" -gt 0 ]; then
-        ui_box_sep "клиенты"
-        ui_box_line "${C_DIM}$(ui_cols 9 ID 12 подключений 12 первое 12 последнее IP)${C_RST}"
-        grep '^C|' <<<"$out" | sort -t'|' -k2,2nr | head -n 30 \
-            | xl_fmt '{ print "#" $3 "|" num($2) "|" when($4) "|" when($5) "|" $6 }' \
-            | while IFS='|' read -r e cnt f l ip; do ui_box_line "$(ui_cols 9 "$e" 12 "$cnt" 12 "$f" 12 "$l" "$ip")"; done
-        [ "$ncl" -gt 30 ] && ui_box_line "${C_DIM}… ещё $(( ncl - 30 )) клиентов${C_RST}"
-    fi
-    ui_box_sep "последние подключения"
-    ui_box_line "${C_DIM}$(ui_cols 12 когда 9 ID 17 IP куда)${C_RST}"
-    grep '^L|' <<<"$out" | xl_fmt '{ print when($2) "|" $3 "|" $4 "|" $5 }' \
-        | while IFS='|' read -r lt e ip d; do ui_box_line "$(ui_cols 12 "$lt" 9 "$e" 17 "$ip" "$d")"; done
-    ui_box_bottom
+    [ "$nh" -gt 8 ] && ext+=("hosts|Все совпавшие адреса|где встречается «$q», по числу подключений|$(xl_badge "$nh")")
+    [ "$ncl" -gt 30 ] && ext+=("clients|Все клиенты|кто подключался, по числу подключений|$(xl_badge "$ncl")")
+    [ "$n" -gt 20 ] && ext+=("conns|Все подключения|каждое: когда, кто, с какого IP и куда|$(xl_badge "$n")")
+    while true; do
+        ui_box_top "«$q» — $XL_SRC"
+        ui_kv "Подключений" "${C_B}$(ui_num "$n")${C_RST}  ${C_DIM}клиентов $ncl, адресов $nh$([ "$noid" -gt 0 ] && echo ", без ID $noid")${C_RST}"
+        ui_box_sep "совпавшие адреса"
+        xl_table "$out" H 2 "$hfmt" 8 "${hcols[@]}"
+        [ "$nh" -gt 8 ] && xl_rest "$(( nh - 8 )) адресов"
+        if [ "$ncl" -gt 0 ]; then
+            ui_box_sep "клиенты"
+            xl_table "$out" C 2 "$cfmt" 30 "${ccols[@]}"
+            [ "$ncl" -gt 30 ] && xl_rest "$(( ncl - 30 )) клиентов"
+        fi
+        ui_box_sep "последние подключения"
+        xl_head "${lcols[@]}"
+        grep '^L|' <<<"$out" | xl_fmt "{ print $lfmt }" | xl_rows "${lcols[@]}"
+        ui_box_bottom
+        xl_more c "${ext[@]}" || break
+        case "$c" in
+            hosts)   ui_view "«$q» — совпавшие адреса" "${hcols[@]}" < <(xl_list "$out" H 2 "$hfmt") ;;
+            clients) ui_view "«$q» — клиенты" "${ccols[@]}" < <(xl_list "$out" C 2 "$cfmt") ;;
+            conns)
+                xl_scan_note
+                ui_view -e "«$q» — все подключения" 15 когда 9 ID 17 IP куда \
+                    < <(xl_scan "$q" "$XL_ROWS" -v mode=host -v q="$q") ;;
+        esac
+        ui_screen "Логи Xray — поиск по сайту"
+    done
 }
 
 xl_by_ip() {
-    local ip out n first last ncl cnt e f l lt d as
+    local ip out n first last ncl nh as c="" ext=()
+    local cfmt='($3 == "-" ? "без ID" : "#" $3) "|" num($2) "|" when($4) "|" when($5)' ccols=(9 ID 12 подключений 12 первое последнее)
+    local hfmt='num($2) "|" when($4) "|" $3' hcols=(12 подключений 12 последнее адрес)
+    local lfmt='when($2) "|" $3 "|" $4' lcols=(12 когда 9 ID куда)
     ui_screen "Логи Xray — поиск по IP"
     ui_input ip "IP клиента" "" valid_ip "IPv4 или IPv6, с которого клиент подключается к ноде" || return 0
     [[ "$ip" == *:* ]] && ip=$(printf '%s\n' "$ip" | xl_fmt '{ print ip6c($1) }')
     xl_scan_note || return 0
     out=$(xl_scan "$ip" "$XL_IP" -v ip="$ip")
-    IFS='|' read -r _ n first last ncl <<<"$(grep '^T|' <<<"$out")"
+    IFS='|' read -r _ n first last ncl nh <<<"$(grep '^T|' <<<"$out")"
     if [ "${n:-0}" -eq 0 ]; then
         warn "С $ip подключений в «$XL_SRC» нет"
         return 0
     fi
     as=$(printf '%s\n' "$ip" | xl_fmt '{ print asn_full($1) }')
-    ui_box_top "IP $ip — $XL_SRC"
-    ui_kv "Провайдер" "${as:-неизвестен}"
-    ui_kv "Подключений" "${C_B}$(xl_num "$n")${C_RST}  ${C_DIM}с $(xl_when "$first") по $(xl_when "$last")${C_RST}"
-    ui_box_sep "клиенты с этого IP"
-    ui_box_line "${C_DIM}$(ui_cols 9 ID 12 подключений 12 первое последнее)${C_RST}"
-    grep '^C|' <<<"$out" | sort -t'|' -k2,2nr | head -n 20 \
-        | xl_fmt '{ print ($3 == "-" ? "без ID" : "#" $3) "|" num($2) "|" when($4) "|" when($5) }' \
-        | while IFS='|' read -r e cnt f l; do ui_box_line "$(ui_cols 9 "$e" 12 "$cnt" 12 "$f" "$l")"; done
-    ui_box_sep "куда подключались"
-    ui_box_line "${C_DIM}$(ui_cols 12 подключений 12 последнее адрес)${C_RST}"
-    grep '^H|' <<<"$out" | sort -t'|' -k2,2nr | head -n 15 \
-        | xl_fmt '{ print num($2) "|" when($4) "|" $3 }' \
-        | while IFS='|' read -r cnt lt d; do ui_box_line "$(ui_cols 12 "$cnt" 12 "$lt" "$d")"; done
-    ui_box_sep "последние подключения"
-    ui_box_line "${C_DIM}$(ui_cols 12 когда 9 ID куда)${C_RST}"
-    grep '^L|' <<<"$out" | xl_fmt '{ print when($2) "|" $3 "|" $4 }' \
-        | while IFS='|' read -r lt e d; do ui_box_line "$(ui_cols 12 "$lt" 9 "$e" "$d")"; done
-    ui_box_bottom
+    [ "$ncl" -gt 20 ] && ext+=("clients|Все клиенты|какие ID подключались с этого IP|$(xl_badge "$ncl")")
+    [ "$nh" -gt 15 ] && ext+=("hosts|Все адреса|куда подключались с этого IP, по числу подключений|$(xl_badge "$nh")")
+    [ "$n" -gt 15 ] && ext+=("conns|Все подключения|каждое: когда, кто и куда|$(xl_badge "$n")")
+    while true; do
+        ui_box_top "IP $ip — $XL_SRC"
+        ui_kv "Провайдер" "${as:-неизвестен}"
+        ui_kv "Подключений" "${C_B}$(ui_num "$n")${C_RST}  ${C_DIM}с $(xl_when "$first") по $(xl_when "$last")${C_RST}"
+        ui_box_sep "клиенты с этого IP"
+        xl_table "$out" C 2 "$cfmt" 20 "${ccols[@]}"
+        [ "$ncl" -gt 20 ] && xl_rest "$(( ncl - 20 )) клиентов"
+        ui_box_sep "куда подключались"
+        xl_table "$out" H 2 "$hfmt" 15 "${hcols[@]}"
+        [ "$nh" -gt 15 ] && xl_rest "$(( nh - 15 )) адресов"
+        ui_box_sep "последние подключения"
+        xl_head "${lcols[@]}"
+        grep '^L|' <<<"$out" | xl_fmt "{ print $lfmt }" | xl_rows "${lcols[@]}"
+        ui_box_bottom
+        xl_more c "${ext[@]}" || break
+        case "$c" in
+            clients) ui_view "IP $ip — клиенты" "${ccols[@]}" < <(xl_list "$out" C 2 "$cfmt") ;;
+            hosts)   ui_view "IP $ip — куда подключались" "${hcols[@]}" < <(xl_list "$out" H 2 "$hfmt") ;;
+            conns)
+                xl_scan_note
+                ui_view -e "IP $ip — все подключения" 15 когда 9 ID куда \
+                    < <(xl_scan "$ip" "$XL_ROWS" -v mode=ip -v ip="$ip") ;;
+        esac
+        ui_screen "Логи Xray — поиск по IP"
+    done
 }
 
 xl_errors() {
