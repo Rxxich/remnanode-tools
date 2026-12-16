@@ -168,6 +168,51 @@ ui_box_bottom() { local r; _ui_box_bottom r; printf '%s\n' "$r"; }
 ui_box_sep()    { local r; _ui_box_sep r "${1:-}"; printf '%s\n' "$r"; }
 ui_box_line()   { local r; _ui_row r " ${1:-}"; printf '%s\n' "$r"; }
 
+ui_cols() {
+    local out="" s
+    while [ $# -gt 1 ]; do
+        _ui_pad s "$2" "$1"
+        [ "$UI_N" -ge "$1" ] && s+=" "
+        out+="$s"; shift 2
+    done
+    out+="$1"
+    _ui_cut s "$out" $(( UI_W - 6 ))
+    printf '%s' "$s"
+}
+
+ui_size() {
+    awk -v b="${1:-0}" 'BEGIN {
+        split("Б КБ МБ ГБ ТБ", u, " "); i = 1
+        while (b >= 1024 && i < 5) { b /= 1024; i++ }
+        if (i > 1 && b < 10) printf "%.1f %s", b, u[i]; else printf "%d %s", b, u[i]
+    }'
+}
+
+ui_ago() {
+    local d=$(( $(date +%s) - ${1:-0} ))
+    if [ "$d" -lt 60 ]; then echo "$d с назад"
+    elif [ "$d" -lt 3600 ]; then echo "$(( d / 60 )) мин назад"
+    elif [ "$d" -lt 86400 ]; then echo "$(( d / 3600 )) ч назад"
+    else echo "$(( d / 86400 )) дн. назад"
+    fi
+}
+
+ui_follow() {
+    local pid="$1"
+    STEP_PID="$pid"
+    ui_keys_on
+    while true; do
+        _ui_readkey
+        case "$UI_KEY" in esc|enter|left|ch:q|ch:Q|eof) break ;; esac
+    done
+    ui_keys_off
+    kill "$pid" 2>/dev/null
+    wait "$pid" 2>/dev/null
+    STEP_PID=""
+    printf '\n'
+    UI_LAST=back
+}
+
 ui_kv() {
     local k="$1" v="$2" kw=15 n r
     n=$(( kw - ${#k} )); [ "$n" -lt 1 ] && n=1

@@ -485,6 +485,68 @@ find_node_container() {
 
 node_label() { docker inspect -f "{{index .Config.Labels \"$2\"}}" "$1" 2>/dev/null; }
 
+node_mount_source() {
+    local cn
+    cn=$(find_node_container)
+    [ -n "$cn" ] || return 0
+    docker inspect -f "{{range .Mounts}}{{if eq .Destination \"$1\"}}{{.Source}}{{end}}{{end}}" "$cn" 2>/dev/null || true
+}
+
+NODE_COMPOSE_BAK=""
+
+node_compose_patch() {
+    local file="$1" svc="$2" proj="$3" mount="$4" dir tmp
+    dir=$(dirname "$file")
+    NODE_COMPOSE_BAK=""
+    if grep -qF ":${mount#*:}" "$file"; then
+        ok "Том ${mount#*:} уже прописан в $file"
+        return 0
+    fi
+    tmp=$(mktemp "$dir/.compose.XXXXXX")
+    if ! compose_add_volume "$file" "$svc" "$mount" >"$tmp" \
+       || ! docker compose -p "$proj" --project-directory "$dir" -f "$tmp" config -q >/dev/null 2>&1; then
+        rm -f "$tmp"
+        warn "Не удалось дописать том в $file. Добавь вручную в volumes сервиса $svc:"
+        note "- $mount"
+        return 1
+    fi
+    NODE_COMPOSE_BAK="$file.bak-$(date +%Y%m%d-%H%M%S)"
+    cp -p "$file" "$NODE_COMPOSE_BAK"
+    cat "$tmp" >"$file"
+    rm -f "$tmp"
+    ok "Том ${mount#*:} добавлен в $file ${C_DIM}(копия: $NODE_COMPOSE_BAK)${C_RST}"
+}
+
+node_attach_mount() {
+    local mount="$1" what="$2" cn file svc proj up
+    cn=$(find_node_container)
+    if [ -z "$cn" ]; then
+        info "Remnanode ещё не установлен — $what подключится при установке"
+        return 0
+    fi
+    file=$(node_label "$cn" com.docker.compose.project.config_files)
+    file="${file%%,*}"
+    svc=$(node_label "$cn" com.docker.compose.service)
+    proj=$(node_label "$cn" com.docker.compose.project)
+    if [ ! -f "$file" ] || [ -z "$svc" ] || [ -z "$proj" ]; then
+        warn "Контейнер $cn запущен не через docker compose. Подключи вручную:"
+        note "-v $mount"
+        return 1
+    fi
+    node_compose_patch "$file" "$svc" "$proj" "$mount" || return 1
+    up="docker compose -p '$proj' -f '$file' up -d '$svc'"
+    pb_init 8
+    if step_try 8 "Перезапуск ноды: $what" "$up" && [ -n "$(node_mount_source "${mount#*:}")" ]; then
+        return 0
+    fi
+    err "Нода не поднялась: $what"
+    [ -n "$NODE_COMPOSE_BAK" ] || return 1
+    cat "$NODE_COMPOSE_BAK" >"$file"
+    pb_init 8
+    step_try 8 "Возврат прежнего docker-compose" "$up"
+    return 1
+}
+
 compose_image() { sed -n 's/^[[:space:]]*image:[[:space:]]*//p' "$1" 2>/dev/null | head -n1 | tr -d "\"'"; }
 
 compose_add_volume() {

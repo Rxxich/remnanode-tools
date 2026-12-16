@@ -265,18 +265,6 @@ cs_left() {
     fi
 }
 
-cs_cols() {
-    local out="" s
-    while [ $# -gt 1 ]; do
-        _ui_pad s "$2" "$1"
-        [ "$UI_N" -ge "$1" ] && s+=" "
-        out+="$s"; shift 2
-    done
-    out+="$1"
-    _ui_cut s "$out" $(( UI_W - 6 ))
-    printf '%s' "$s"
-}
-
 action_cs_decisions() {
     ui_screen "CrowdSec: решения"
     local rows n ip cn sc left t res c own capi lists
@@ -285,9 +273,9 @@ action_cs_decisions() {
     n=$(grep -c . <<<"$rows")
     if [ "$n" -gt 0 ]; then
         ui_box_top "Сейчас забанены ($n)"
-        ui_box_line "${C_DIM}$(cs_cols 17 IP 7 страна 12 осталось причина)${C_RST}"
+        ui_box_line "${C_DIM}$(ui_cols 17 IP 7 страна 12 осталось причина)${C_RST}"
         while IFS='|' read -r ip cn sc left; do
-            ui_box_line "$(cs_cols 17 "$ip" 7 "${cn:--}" 12 "$(cs_left "$left")" "$(cs_reason "$sc")")"
+            ui_box_line "$(ui_cols 17 "$ip" 7 "${cn:--}" 12 "$(cs_left "$left")" "$(cs_reason "$sc")")"
         done < <(head -n 20 <<<"$rows")
         [ "$n" -gt 20 ] && ui_box_line "${C_DIM}… и ещё $(( n - 20 )): cscli decisions list${C_RST}"
         ui_box_bottom
@@ -300,9 +288,9 @@ action_cs_decisions() {
                 (if .remediation then "бан" else "без бана" end)] | join("|")' 2>/dev/null)
     if [ -n "$rows" ]; then
         ui_box_top "Последние срабатывания"
-        ui_box_line "${C_DIM}$(cs_cols 13 когда 17 IP 7 страна 10 итог причина)${C_RST}"
+        ui_box_line "${C_DIM}$(ui_cols 13 когда 17 IP 7 страна 10 итог причина)${C_RST}"
         while IFS='|' read -r t ip cn sc res; do
-            ui_box_line "$(cs_cols 13 "$(date -d "$t" '+%d.%m %H:%M' 2>/dev/null)" 17 "$ip" 7 "${cn:--}" 10 "$res" "$(cs_reason "$sc")")"
+            ui_box_line "$(ui_cols 13 "$(date -d "$t" '+%d.%m %H:%M' 2>/dev/null)" 17 "$ip" 7 "${cn:--}" 10 "$res" "$(cs_reason "$sc")")"
         done <<<"$rows"
         ui_box_bottom
         echo

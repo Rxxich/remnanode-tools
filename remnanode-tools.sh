@@ -6,7 +6,7 @@ KIT_HOME="$(cd "$(dirname "$KIT_ENTRY")" && pwd)"
 
 for _f in lib/core.sh lib/ui.sh \
           modules/node.sh modules/certs.sh modules/stub.sh modules/xcore.sh modules/firewall.sh \
-          modules/logs.sh modules/ipv6.sh modules/stealth.sh \
+          modules/logs.sh modules/xlogs.sh modules/ipv6.sh modules/stealth.sh \
           modules/optimize.sh modules/protect.sh modules/blocklists.sh modules/crowdsec.sh \
           modules/info.sh; do
     if [ ! -f "$KIT_HOME/$_f" ]; then
@@ -97,7 +97,7 @@ kit_update() {
 }
 
 main_menu() {
-    local c core_label core_badge opt_badge prot_badge cert_b upd_badge upd_desc last="install" gen=-1
+    local c core_label core_badge opt_badge prot_badge cert_b logs_badge upd_badge upd_desc last="install" gen=-1
     MENU_CACHE=$(mktemp)
     while true; do
         if [ "$gen" != "$KIT_GEN" ]; then
@@ -117,6 +117,7 @@ main_menu() {
             if [ -f "$OPT_SYSCTL" ]; then opt_badge="$(ui_badge_ok вкл)"; else opt_badge="$(ui_badge_off выкл)"; fi
             if guard_active; then prot_badge="$(ui_badge_ok вкл)"; else prot_badge="$(ui_badge_off выкл)"; fi
             cert_b=$(cert_badge)
+            logs_badge=""; [ -n "$(node_mount_source "$CONTAINER_LOG_DIR")" ] && logs_badge="$(ui_badge_ok вкл)"
             gen=$KIT_GEN
         fi
         cat "$MENU_CACHE"
@@ -127,7 +128,7 @@ main_menu() {
             "cert|SSL-сертификат|срок, продление, смена способа, свой сертификат, Telegram|$cert_b" \
             "core|$core_label|бинарник подменяется томом, проверка SHA-256, откат|$core_badge" \
             "fw|Firewall (ufw)|SSH, 80, 443 и порт ноды только для IP панели|" \
-            "logs|Логи Xray + logrotate|access/error-логи ноды на хосте с ротацией|" \
+            "logs|Логи Xray и Remnanode|в реальном времени, сводка и поиск по клиентам, ротация|$logs_badge" \
             "stub|Заглушка сайта|статический шаблон или docker-сервис за nginx|" \
             "ipv6|IPv6: включить / отключить|сохраняется после перезагрузки|" \
             "-|сервер" \
@@ -143,7 +144,7 @@ main_menu() {
             cert)    action_cert_menu; continue ;;
             core)    action_core_menu ;;
             fw)      action_firewall ;;
-            logs)    action_xray_logs ;;
+            logs)    action_logs_menu; continue ;;
             stub)    action_stub ;;
             ipv6)    action_ipv6 ;;
             opt)     action_optimize_menu; continue ;;
@@ -168,6 +169,7 @@ Debian 12 / 13 · Ubuntu 24.04
   $KIT_CMD protect  [apply|status|rollback|ssh|updates|crowdsec|lists]
   $KIT_CMD guard    allow|unallow|ban|unban|bans|status|lists IP…
   $KIT_CMD status                   сводка без меню
+  $KIT_CMD logs                     логи Xray и Remnanode: просмотр, поиск, ротация
   $KIT_CMD node-update              обновить образы nginx и ноды
   $KIT_CMD update                   обновить с GitHub
   $KIT_CMD version
@@ -227,6 +229,7 @@ main() {
             exec "$GUARD_BIN" "$@" ;;
         status)   show_server_info; guard_status ;;
         node-update) action_update_containers ;;
+        logs)     action_logs_menu ;;
         update)   kit_update ;;
         *) usage; exit 2 ;;
     esac

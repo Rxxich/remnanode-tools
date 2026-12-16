@@ -32,8 +32,11 @@ sudo bash -c "$(curl -fsSL https://raw.githubusercontent.com/Rxxich/remnanode-to
 - **Ядро Xray (Jolymmiles)** — установка, обновление с проверкой SHA-256, откат. Подключается и к ноде,
   поставленной без этого скрипта: том дописывается в её docker-compose.
 - **Обновить Remnanode и nginx** — nginx обновляется всегда, нода — только с тегом `latest` или `dev`.
-- **Firewall (ufw)**, логи Xray с ротацией, заглушка сайта, IPv6, скрытный режим (нейтральные имена
-  контейнеров и каталогов).
+- **Логи Xray и Remnanode** — подключение каталога логов к ноде (тоже без перезаписи docker-compose),
+  logrotate со сроком хранения в днях. Просмотр Xray в реальном времени с фильтром, сводка по клиентам,
+  поиск по ID, по сайту (кто и когда ходил, например, на x.com) и по IP, провайдер каждого IP по базе
+  ASN (iptoasn.com), любой архив logrotate. Логи контейнера ноды — последние строки, онлайн или ошибки.
+- **Firewall (ufw)**, заглушка сайта, IPv6, скрытный режим (нейтральные имена контейнеров и каталогов).
 - **Оптимизация** — sysctl по объёму RAM, BBR, conntrack, RPS, своп, по желанию ядро XanMod.
   Всё откатывается одной кнопкой.
 - **Защита** — своя таблица nftables рядом с ufw и Docker: анти-скан, перебор SSH, SYN-флуд, пинг,
@@ -53,6 +56,7 @@ sudo bash -c "$(curl -fsSL https://raw.githubusercontent.com/Rxxich/remnanode-to
 ```bash
 rnt install                    # мастер установки ноды
 rnt node-update                # обновить Remnanode и nginx
+rnt logs                       # логи Xray и Remnanode: просмотр, поиск, срок хранения
 rnt cert status|renew|check    # сертификат: срок, продлить, проверить автопродление
 rnt optimize apply|status|rollback
 rnt protect apply|status|rollback|ssh|updates|crowdsec|lists
@@ -80,6 +84,8 @@ rnt update                     # обновить сам скрипт
 | `/etc/remnanode-tools/config.env` | ответы мастера (права 600) |
 | `/opt/remnanode/nginx/fullchain.pem`, `privkey.key` | сертификат, который используют nginx и нода |
 | `/etc/remnanode-tools/` | настройки защиты, блок-листов, сертификата и Telegram |
+| `/var/log/remnanode/` | логи Xray (`access.log`, `error.log`) и их архив |
+| `/var/lib/remnanode-tools/asn/` | база ASN для провайдеров клиентов |
 | `/var/log/remnanode-tools.log` | подробный лог всех шагов |
 
 В скрытном режиме вместо `/opt/remnanode` — каталог с выбранным именем.

@@ -87,10 +87,8 @@ install_custom_core() {
 }
 
 find_core_bin() {
-    local cn
-    cn=$(find_node_container)
-    if [ -n "$cn" ]; then
-        docker inspect -f '{{range .Mounts}}{{if eq .Destination "/usr/local/bin/xray"}}{{.Source}}{{end}}{{end}}' "$cn" 2>/dev/null || true
+    if [ -n "$(find_node_container)" ]; then
+        node_mount_source /usr/local/bin/xray
     elif [ "${CUSTOM_CORE:-no}" = "yes" ] && [ -f "$CORE_BIN" ]; then
         echo "$CORE_BIN"
     fi
@@ -174,60 +172,11 @@ update_core() {
     return 0
 }
 
-CORE_COMPOSE_BAK=""
-
-core_compose_patch() {
-    local file="$1" svc="$2" proj="$3" dir tmp
-    dir=$(dirname "$file")
-    CORE_COMPOSE_BAK=""
-    if grep -q ':/usr/local/bin/xray' "$file"; then
-        ok "Том ядра уже прописан в $file"
-        return 0
-    fi
-    tmp=$(mktemp "$dir/.compose.XXXXXX")
-    if ! compose_add_volume "$file" "$svc" "$CORE_BIN:/usr/local/bin/xray" >"$tmp" \
-       || ! docker compose -p "$proj" --project-directory "$dir" -f "$tmp" config -q >/dev/null 2>&1; then
-        rm -f "$tmp"
-        warn "Не удалось дописать том в $file. Добавь вручную в volumes сервиса $svc:"
-        note "- $CORE_BIN:/usr/local/bin/xray"
-        return 1
-    fi
-    CORE_COMPOSE_BAK="$file.bak-$(date +%Y%m%d-%H%M%S)"
-    cp -p "$file" "$CORE_COMPOSE_BAK"
-    cat "$tmp" >"$file"
-    rm -f "$tmp"
-    ok "Том ядра добавлен в $file ${C_DIM}(копия: $CORE_COMPOSE_BAK)${C_RST}"
-}
-
 action_custom_core() {
     install_custom_core || return 0
-    local cn file svc proj up
-    cn=$(find_node_container)
-    if [ -z "$cn" ]; then
-        info "Remnanode ещё не установлен — ядро подключится при установке"
-        return 0
-    fi
-    file=$(node_label "$cn" com.docker.compose.project.config_files)
-    file="${file%%,*}"
-    svc=$(node_label "$cn" com.docker.compose.service)
-    proj=$(node_label "$cn" com.docker.compose.project)
-    if [ ! -f "$file" ] || [ -z "$svc" ] || [ -z "$proj" ]; then
-        warn "Контейнер $cn запущен не через docker compose. Подключи ядро вручную:"
-        note "-v $CORE_BIN:/usr/local/bin/xray"
-        return 0
-    fi
-    core_compose_patch "$file" "$svc" "$proj" || return 0
-    up="docker compose -p '$proj' -f '$file' up -d '$svc'"
-    pb_init 8
-    if step_try 8 "Перезапуск ноды с кастомным ядром" "$up" && [ -n "$(find_core_bin)" ]; then
-        ok "Нода работает на ядре ${C_B}$(container_core_version "$(find_node_container)")${C_RST}"
-        return 0
-    fi
-    err "Нода не поднялась с кастомным ядром"
-    [ -n "$CORE_COMPOSE_BAK" ] || return 0
-    cat "$CORE_COMPOSE_BAK" >"$file"
-    pb_init 8
-    step_try 8 "Возврат прежнего docker-compose" "$up"
+    node_attach_mount "$CORE_BIN:/usr/local/bin/xray" "ядро" || return 0
+    [ -n "$(node_mount_source /usr/local/bin/xray)" ] && ok "Нода работает на ядре ${C_B}$(container_core_version "$(find_node_container)")${C_RST}"
+    return 0
 }
 
 action_core_menu() {

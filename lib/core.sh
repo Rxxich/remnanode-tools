@@ -3,7 +3,7 @@
 KIT_NAME="remnanode-tools"
 KIT_CMD="rnt"
 KIT_NFT="remnanode_tools"
-KIT_VERSION="2.3.2"
+KIT_VERSION="2.4.0"
 KIT_REPO="${KIT_REPO:-Rxxich/remnanode-tools}"
 KIT_REF="${KIT_REF:-main}"
 
@@ -326,6 +326,7 @@ valid_ipv4() {
 }
 
 valid_ipv6() { [[ "$1" =~ ^[0-9a-fA-F:]+$ && "$1" == *:*:* ]]; }
+valid_ip() { valid_ipv4 "$1" || valid_ipv6 "$1"; }
 
 valid_ip_or_cidr() {
     local val="$1" ip mask
