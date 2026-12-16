@@ -3,7 +3,7 @@
 KIT_NAME="remnanode-tools"
 KIT_CMD="rnt"
 KIT_NFT="remnanode_tools"
-KIT_VERSION="2.4.2"
+KIT_VERSION="2.5.0"
 KIT_REPO="${KIT_REPO:-Rxxich/remnanode-tools}"
 KIT_REF="${KIT_REF:-main}"
 
@@ -245,6 +245,11 @@ log_init() {
 }
 
 has() { command -v "$1" >/dev/null 2>&1; }
+
+files_bytes() {
+    [ "$#" -gt 0 ] || { echo 0; return 0; }
+    stat -c %s -- "$@" 2>/dev/null | awk '{ s += $1 } END { print s + 0 }'
+}
 
 CFG_VARS=(
     EMAIL DOMAIN SECRET_KEY NODE_VERSION NODE_PORT PANEL_IP

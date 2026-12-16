@@ -183,22 +183,30 @@ ui_cols() {
     printf '%s' "$s"
 }
 
-ui_size() {
-    awk -v b="${1:-0}" 'BEGIN {
-        split("Б КБ МБ ГБ ТБ", u, " "); i = 1
-        while (b >= 1024 && i < 5) { b /= 1024; i++ }
-        if (i > 1 && b < 10) printf "%.1f %s", b, u[i]; else printf "%d %s", b, u[i]
-    }'
-}
-
-ui_ago() {
-    local d=$(( $(date +%s) - ${1:-0} ))
-    if [ "$d" -lt 60 ]; then echo "$d с назад"
-    elif [ "$d" -lt 3600 ]; then echo "$(( d / 60 )) мин назад"
-    elif [ "$d" -lt 86400 ]; then echo "$(( d / 3600 )) ч назад"
-    else echo "$(( d / 86400 )) дн. назад"
+_ui_size() {
+    local __b="${2:-0}" __i=0 __d=1 __u=(Б КБ МБ ГБ ТБ)
+    while [ "$__b" -ge $(( __d * 1024 )) ] && [ "$__i" -lt 4 ]; do __d=$(( __d * 1024 )); __i=$(( __i + 1 )); done
+    if [ "$__i" -gt 0 ] && [ "$__b" -lt $(( __d * 10 )) ]; then
+        printf -v "$1" '%d.%d %s' $(( __b / __d )) $(( __b * 10 / __d % 10 )) "${__u[$__i]}"
+    else
+        printf -v "$1" '%d %s' $(( __b / __d )) "${__u[$__i]}"
     fi
 }
+
+ui_size() { local r; _ui_size r "$1"; printf '%s' "$r"; }
+
+ui_dur() {
+    local s="${1:-0}" d h m
+    [ "$s" -lt 0 ] && s=0
+    d=$(( s / 86400 )); h=$(( s % 86400 / 3600 )); m=$(( s % 3600 / 60 ))
+    if [ "$d" -gt 0 ]; then printf '%d дн.%s' "$d" "$([ "$h" -gt 0 ] && echo " $h ч")"
+    elif [ "$h" -gt 0 ]; then printf '%d ч%s' "$h" "$([ "$m" -gt 0 ] && echo " $m мин")"
+    elif [ "$m" -gt 0 ]; then printf '%d мин' "$m"
+    else printf '%d с' "$s"
+    fi
+}
+
+ui_ago() { printf '%s назад' "$(ui_dur $(( $(date +%s) - ${1:-0} )))"; }
 
 ui_kill_tree() {
     local kids
@@ -210,12 +218,21 @@ ui_kill_tree() {
 }
 
 ui_follow() {
-    local pid="$1"
+    local pid="$1" k rc ended=0
     STEP_PID="$pid"
     ui_keys_on
     while true; do
-        _ui_readkey
-        case "$UI_KEY" in esc|enter|left|ch:q|ch:Q|eof) break ;; esac
+        if [ "$ended" -eq 0 ] && ! kill -0 "$pid" 2>/dev/null; then
+            ended=1
+            printf '\n  %sПоток закончился (контейнер перезапущен или остановлен). q, Esc или Enter — назад%s\n' "$C_WARN" "$C_RST"
+        fi
+        IFS= read -rsn1 -t 1 k <&"$UI_FD"; rc=$?
+        [ "$rc" -gt 128 ] && continue
+        [ "$rc" -ne 0 ] && break
+        case "$k" in
+            q|Q|"") break ;;
+            $'\e') while IFS= read -rsn1 -t 0.05 k <&"$UI_FD"; do :; done; break ;;
+        esac
     done
     ui_keys_off
     ui_kill_tree "$pid"
@@ -357,12 +374,12 @@ ui_menu() {
 }
 
 _ui_menu_plain() {
-    local __out="$1" ttl="$2" i c=0 ans
-    echo "  $ttl"
-    for i in "${sel_idx[@]}"; do c=$(( c + 1 )); echo "   $c) ${labels[$i]}"; done
-    read -r -p "  Выбор: " ans || ans=""
-    if [[ "$ans" =~ ^[0-9]+$ ]] && [ "$ans" -ge 1 ] && [ "$ans" -le "${#sel_idx[@]}" ]; then
-        printf -v "$__out" '%s' "${keys[${sel_idx[$(( ans - 1 ))]}]}"
+    local __out="$1" __ttl="$2" __i __n=0 __ans
+    echo "  $__ttl"
+    for __i in "${sel_idx[@]}"; do __n=$(( __n + 1 )); echo "   $__n) ${labels[$__i]}"; done
+    read -r -p "  Выбор: " __ans || __ans=""
+    if [[ "$__ans" =~ ^[0-9]+$ ]] && [ "$__ans" -ge 1 ] && [ "$__ans" -le "${#sel_idx[@]}" ]; then
+        printf -v "$__out" '%s' "${keys[${sel_idx[$(( __ans - 1 ))]}]}"
     else
         printf -v "$__out" '%s' ""
     fi

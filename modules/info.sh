@@ -35,14 +35,15 @@ srv_cert_file() {
     fi
 }
 
+srv_failed_units() {
+    systemctl list-units --state=failed --no-legend --plain 2>/dev/null \
+        | awk '{ u = ($1 == "●") ? $2 : $1; sub(/\.service$/, "", u); if (u != "") print u }' | paste -sd' ' -
+}
+
 human_since() {
-    local s now d
+    local s
     s=$(date -d "$1" +%s 2>/dev/null) || return 0
-    now=$(date +%s); d=$(( now - s )); [ "$d" -lt 0 ] && d=0
-    if   [ "$d" -ge 86400 ]; then echo "$(( d / 86400 ))д $(( d % 86400 / 3600 ))ч"
-    elif [ "$d" -ge 3600 ];  then echo "$(( d / 3600 ))ч $(( d % 3600 / 60 ))м"
-    else echo "$(( d / 60 ))м"
-    fi
+    ui_dur $(( $(date +%s) - s ))
 }
 
 show_server_info() {
@@ -131,6 +132,9 @@ show_server_info() {
     local cs=""
     has cscli && { systemctl is-active --quiet crowdsec && cs="  $(ui_badge_ok CrowdSec)" || cs="  $(ui_badge_warn CrowdSec)"; }
     ui_kv "Состояние" "$fw  $opt  $prot$cs"
+    local failed
+    failed=$(srv_failed_units)
+    [ -n "$failed" ] && ui_kv "Сбои служб" "$(ui_badge_err "$(wc -w <<<"$failed")")  ${C_DIM}$(ui_cut "$failed" $(( UI_W - 26 )))${C_RST}"
     local cc; cc=$(sysctl -n net.ipv4.tcp_congestion_control 2>/dev/null)
     ui_kv "TCP" "$cc$(uname -r | grep -qi xanmod && echo "  ${C_ACC2}XanMod${C_RST}")"
     ui_box_bottom

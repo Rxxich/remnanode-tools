@@ -500,6 +500,16 @@ xanmod_install() {
     return 0
 }
 
+xanmod_dkms_missing() {
+    local v="$1" m out=""
+    has dkms && [ -n "$v" ] || return 0
+    while read -r m; do
+        [ -n "$m" ] || continue
+        dkms status "$m" -k "$v" 2>/dev/null | grep -q ': installed' || out+="$m "
+    done < <(dkms status 2>/dev/null | awk -F'[,:]' '{ print $1 }' | sort -u)
+    printf '%s' "${out% }"
+}
+
 action_xanmod() {
     ui_screen "Ядро XanMod (BBRv3)"
     opt_detect
@@ -529,8 +539,15 @@ action_xanmod() {
     pb_init 20
     stepf 5 "Репозиторий XanMod (ключ по отпечатку)" xanmod_repo
     stepf 15 "Установка ядра и проверка initrd/драйвера сети" xanmod_install
-    ok "Ядро установлено: ${C_B}$(cat "$STATE_DIR/xanmod.version" 2>/dev/null)${C_RST}"
-    warn "Нужна перезагрузка: ${C_B}reboot${C_RST}. После неё проверь: uname -r"
+    local v miss
+    v=$(cat "$STATE_DIR/xanmod.version" 2>/dev/null)
+    ok "Ядро установлено: ${C_B}$v${C_RST}"
+    miss=$(xanmod_dkms_missing "$v")
+    if [ -n "$miss" ]; then
+        warn "DKMS-модули не собраны под $v: $miss — после перезагрузки они не загрузятся."
+        note "Собрать: dkms autoinstall -k $v   Проверить: dkms status"
+    fi
+    warn "Нужна перезагрузка: ${C_B}reboot${C_RST}. После неё проверь: uname -r и «Сбои служб» на главном экране"
 }
 
 xanmod_remove() {

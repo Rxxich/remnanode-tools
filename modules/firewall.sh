@@ -1,7 +1,10 @@
 # shellcheck shell=bash
 
+FW_OLD_PORT=""
+
 ask_firewall_params() {
     [ "${FW_PARAMS_ASKED:-0}" = "1" ] && return 0
+    FW_OLD_PORT="${NODE_PORT:-}"
     ui_input NODE_PORT "Порт Remnanode (API ноды)" "${NODE_PORT:-2222}" valid_port || return 1
     echo
     note "Порт ноды будет открыт только для IP панели."
@@ -18,6 +21,24 @@ ask_firewall_params() {
         break
     done
     FW_PARAMS_ASKED=1
+    return 0
+}
+
+fw_node_rules() {
+    ufw show added 2>/dev/null | sed -n 's/^ufw //p' \
+        | awk -v p="$1" '$0 == "allow " p "/tcp" || $0 ~ ("^allow from [^ ]+ to any port " p " proto tcp$")'
+}
+
+fw_clear_node_rules() {
+    local p rule keep
+    keep=" $(ssh_ports) 80 443 "
+    for p in $(printf '%s\n' "$NODE_PORT" "$FW_OLD_PORT" | grep -E '^[0-9]+$' | sort -u); do
+        [[ "$keep" == *" $p "* ]] && continue
+        while IFS= read -r rule; do
+            # shellcheck disable=SC2086
+            ufw delete $rule
+        done < <(fw_node_rules "$p")
+    done
     return 0
 }
 
@@ -46,7 +67,7 @@ setup_firewall() {
     done
     step 1 "Разрешить HTTP (80/tcp)" "ufw allow 80/tcp"
     step 1 "Разрешить HTTPS (443/tcp)" "ufw allow 443/tcp"
-    step 1 "Очистка старого правила для порта $NODE_PORT" "ufw delete allow $NODE_PORT/tcp || true"
+    stepf 1 "Удаление прежних правил порта ноды" fw_clear_node_rules
 
     if [ "${#ips[@]}" -gt 0 ]; then
         for entry in "${ips[@]}"; do

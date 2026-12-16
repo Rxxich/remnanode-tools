@@ -14,6 +14,10 @@ logs_archives() {
     find "$1" -maxdepth 1 -type f -name "$2?*" -printf '%T@ %p\n' 2>/dev/null | sort -n | cut -d' ' -f2-
 }
 
+logs_archive_stats() {
+    find "$1" -maxdepth 1 -type f -name "$2?*" -printf '%s\n' 2>/dev/null | awk '{ n++; s += $1 } END { print n + 0, s + 0 }'
+}
+
 logs_write_rotate() {
     cat >"$LOGROTATE_FILE" <<EOF
 $1/*.log {
@@ -82,20 +86,19 @@ EOF
 }
 
 logs_status_box() {
-    local dir mnt acc days arch=() a sum=0
-    mnt=$(node_mount_source "$CONTAINER_LOG_DIR")
+    local cn="$1" mnt="$2" dir acc days size mtime n sum
     dir="${mnt:-$LOG_DIR}"; acc="$dir/access.log"
     days=$(logs_keep_days)
     ui_box_top "Логи"
-    if [ -z "$(find_node_container)" ]; then
+    if [ -z "$cn" ]; then
         ui_kv "Нода" "$(ui_badge_off "контейнер не найден")"
     elif [ -n "$mnt" ]; then
         ui_kv "Каталог логов" "$(ui_badge_ok "подключён к ноде")  ${C_DIM}$dir${C_RST}"
     else
         ui_kv "Каталог логов" "$(ui_badge_off "не подключён к ноде")"
     fi
-    if [ -f "$acc" ]; then
-        ui_kv "access.log" "$(ui_size "$(stat -c %s "$acc")")  ${C_DIM}записан $(ui_ago "$(stat -c %Y "$acc")")${C_RST}"
+    if read -r size mtime < <(stat -c '%s %Y' "$acc" 2>/dev/null); then
+        ui_kv "access.log" "$(ui_size "$size")  ${C_DIM}записан $(ui_ago "$mtime")${C_RST}"
     elif [ -n "$mnt" ]; then
         ui_kv "access.log" "$(ui_badge_warn "нет")  ${C_DIM}включи access-лог в конфиге Xray на панели${C_RST}"
     fi
@@ -104,16 +107,13 @@ logs_status_box() {
     else
         ui_kv "Ротация" "$(ui_badge_off "не настроена")"
     fi
-    mapfile -t arch < <(logs_archives "$dir" access.log)
-    if [ "${#arch[@]}" -gt 0 ]; then
-        for a in "${arch[@]}"; do sum=$(( sum + $(stat -c %s "$a" 2>/dev/null || echo 0) )); done
-        ui_kv "Архив" "файлов: ${#arch[@]}, $(ui_size "$sum")"
-    fi
+    read -r n sum < <(logs_archive_stats "$dir" access.log)
+    [ "$n" -gt 0 ] && ui_kv "Архив" "файлов: $n, $(ui_size "$sum")"
     ui_kv "База ASN" "$(asn_label)"
     ui_box_bottom
 }
 
-logs_ready() { [ -n "$(node_mount_source "$CONTAINER_LOG_DIR")" ] && [ -f "$LOGROTATE_FILE" ]; }
+logs_ready() { [ -n "${1-$(node_mount_source "$CONTAINER_LOG_DIR")}" ] && [ -f "$LOGROTATE_FILE" ]; }
 
 action_logs_setup() {
     ui_screen "Подключение логов Xray"
@@ -132,7 +132,7 @@ action_logs_keep() {
         warn "Ротация логов не настроена — сначала «Подключить логи Xray + logrotate»."
         return 0
     fi
-    local days dir base f old=() sum=0 list=()
+    local days dir base old=() sum list=()
     logs_ask_days days || return 0
     dir=$(logs_host_dir)
     logs_write_rotate "$dir" "$days"
@@ -146,7 +146,7 @@ action_logs_keep() {
         [ "${#list[@]}" -gt "$days" ] && old+=("${list[@]:0:$(( ${#list[@]} - days ))}")
     done
     [ "${#old[@]}" -gt 0 ] || return 0
-    for f in "${old[@]}"; do sum=$(( sum + $(stat -c %s "$f" 2>/dev/null || echo 0) )); done
+    sum=$(files_bytes "${old[@]}")
     echo
     info "Архивов старше срока: ${#old[@]}, $(ui_size "$sum"). Иначе logrotate уберёт их постепенно."
     ui_confirm "Удалить их сейчас?" y || return 0
@@ -184,10 +184,12 @@ action_node_logs() {
 }
 
 action_logs_menu() {
-    local c="" items setup_label
+    local c="" items setup_label cn mnt
     while true; do
+        cn=$(find_node_container)
+        mnt=""; [ -n "$cn" ] && mnt=$(node_mount_source "$CONTAINER_LOG_DIR" "$cn")
         ui_screen "Логи Xray и Remnanode"
-        logs_status_box
+        logs_status_box "$cn" "$mnt"
         echo
         items=(
             "xray|Логи Xray|в реальном времени, сводка по клиентам, поиск по ID, сайту и IP, архив|"
@@ -195,9 +197,9 @@ action_logs_menu() {
             "keep|Срок хранения логов|сколько дней logrotate держит архив, лишнее можно удалить сразу|"
             "asn|База ASN|провайдеры клиентов по IP: скачать или обновить (iptoasn.com)|"
         )
-        if ! logs_ready; then
+        if ! logs_ready "$mnt"; then
             setup_label="Подключить логи Xray + logrotate"
-            [ -n "$(node_mount_source "$CONTAINER_LOG_DIR")" ] && setup_label="Настроить ротацию логов"
+            [ -n "$mnt" ] && setup_label="Настроить ротацию логов"
             items+=("setup|$setup_label|каталог логов в ноду и ротация; docker-compose не перезаписывается|")
         fi
         ui_menu c "Логи" -d "$c" "${items[@]}" || return 0

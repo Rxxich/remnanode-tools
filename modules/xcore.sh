@@ -172,9 +172,11 @@ update_core() {
     return 0
 }
 
+core_running() { node_running && [ -n "$(container_core_version "$(find_node_container)")" ]; }
+
 action_custom_core() {
     install_custom_core || return 0
-    node_attach_mount "$CORE_BIN:/usr/local/bin/xray" "ядро" || return 0
+    node_attach_mount "$CORE_BIN:/usr/local/bin/xray" "ядро" core_running || return 0
     [ -n "$(node_mount_source /usr/local/bin/xray)" ] && ok "Нода работает на ядре ${C_B}$(container_core_version "$(find_node_container)")${C_RST}"
     return 0
 }

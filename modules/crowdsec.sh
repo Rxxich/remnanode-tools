@@ -255,14 +255,11 @@ cs_reason() {
 }
 
 cs_left() {
-    local h=0 m=0
+    local h=0 m=0 s=0
     [[ "$1" =~ ([0-9]+)h ]] && h=${BASH_REMATCH[1]}
     [[ "$1" =~ ([0-9]+)m([0-9]|$) ]] && m=${BASH_REMATCH[1]}
-    if [ "$h" -ge 48 ]; then echo "$(( h / 24 )) дн."
-    elif [ "$h" -gt 0 ]; then echo "$h ч $m мин"
-    elif [ "$m" -gt 0 ]; then echo "$m мин"
-    else echo "< 1 мин"
-    fi
+    [[ "$1" =~ ([0-9]+)(\.[0-9]+)?s$ ]] && s=${BASH_REMATCH[1]}
+    ui_dur $(( h * 3600 + m * 60 + s ))
 }
 
 action_cs_decisions() {

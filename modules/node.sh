@@ -486,10 +486,15 @@ find_node_container() {
 node_label() { docker inspect -f "{{index .Config.Labels \"$2\"}}" "$1" 2>/dev/null; }
 
 node_mount_source() {
-    local cn
-    cn=$(find_node_container)
+    local cn="${2:-$(find_node_container)}"
     [ -n "$cn" ] || return 0
     docker inspect -f "{{range .Mounts}}{{if eq .Destination \"$1\"}}{{.Source}}{{end}}{{end}}" "$cn" 2>/dev/null || true
+}
+
+node_running() {
+    local cn
+    cn=$(find_node_container)
+    [ -n "$cn" ] && [ "$(docker inspect -f '{{.State.Running}} {{.RestartCount}}' "$cn" 2>/dev/null)" = "true 0" ]
 }
 
 NODE_COMPOSE_BAK=""
@@ -518,10 +523,10 @@ node_compose_patch() {
 }
 
 node_attach_mount() {
-    local mount="$1" what="$2" cn file svc proj up
+    local mount="$1" what="$2" check="${3:-node_running}" cn file svc proj up
     cn=$(find_node_container)
     if [ -z "$cn" ]; then
-        info "Remnanode ещё не установлен — $what подключится при установке"
+        info "Remnanode ещё не установлен — подключу $what при установке"
         return 0
     fi
     file=$(node_label "$cn" com.docker.compose.project.config_files)
@@ -536,10 +541,11 @@ node_attach_mount() {
     node_compose_patch "$file" "$svc" "$proj" "$mount" || return 1
     up="docker compose -p '$proj' -f '$file' up -d '$svc'"
     pb_init 8
-    if step_try 8 "Перезапуск ноды: $what" "$up" && [ -n "$(node_mount_source "${mount#*:}")" ]; then
+    if step_try 8 "Перезапуск ноды: $what" "$up && sleep 5" \
+       && [ -n "$(node_mount_source "${mount#*:}")" ] && "$check"; then
         return 0
     fi
-    err "Нода не поднялась: $what"
+    err "Нода не работает после подключения: $what"
     [ -n "$NODE_COMPOSE_BAK" ] || return 1
     cat "$NODE_COMPOSE_BAK" >"$file"
     pb_init 8

@@ -19,6 +19,23 @@ function ip6x(ip,   n, l, r, a, b, nl, nr, i, out) {
     for (i = 1; i <= nr; i++) out = out pad4(b[i])
     return out
 }
+function ip6c(ip,   x, g, i, bs, bl, cs, cl, out) {
+    x = ip6x(ip)
+    for (i = 1; i <= 8; i++) { g[i] = substr(x, i * 4 - 3, 4); sub(/^0+/, "", g[i]); if (g[i] == "") g[i] = "0" }
+    bl = 0; cl = 0
+    for (i = 1; i <= 8; i++) {
+        if (g[i] != "0") { cl = 0; continue }
+        if (cl == 0) cs = i
+        cl++
+        if (cl > bl) { bl = cl; bs = cs }
+    }
+    out = ""
+    for (i = 1; i <= 8; i++) {
+        if (bl >= 2 && i == bs) { out = out "::"; i += bl - 1; continue }
+        out = out ((out == "" || out ~ /:$/) ? "" : ":") g[i]
+    }
+    return out
+}
 function hexv(h,   i, v) {
     v = 0; h = tolower(h)
     for (i = 1; i <= length(h); i++) v = v * 16 + index("0123456789abcdef", substr(h, i, 1)) - 1
@@ -96,7 +113,9 @@ function sp(n,   s) { s = ""; while (n-- > 0) s = s " "; return s }
 
 XL_LIVE='
 BEGIN {
-    if (flt ~ /^#?[0-9]+$/) { idf = flt; sub(/^#/, "", idf) } else flt = tolower(flt)
+    if (flt ~ /^#?[0-9]+$/) { idf = flt; sub(/^#/, "", idf) }
+    else if (flt ~ /^[0-9A-Fa-f:]+$/ && (flt ~ /::/ || split(flt, parts, ":") == 8)) flt = ip6c(flt)
+    else flt = tolower(flt)
     aw = w >= 120 ? 26 : (w >= 96 ? 20 : 14)
     room = w - 8 - 2 - 9 - 17 - aw - 5
     if (room < 16) room = 16
@@ -290,11 +309,7 @@ xl_set_current() {
     XL_SRC="текущий access.log"
 }
 
-xl_size() {
-    local f sz=0
-    for f in "${XL_FILES[@]}"; do [ -f "$f" ] && sz=$(( sz + $(stat -c %s "$f") )); done
-    echo "$sz"
-}
+xl_size() { files_bytes "${XL_FILES[@]}"; }
 
 xl_cat() { zcat -f -- "${XL_FILES[@]}" 2>/dev/null; }
 
@@ -320,25 +335,36 @@ xl_scan_note() {
     info "Читаю $XL_SRC ($(ui_size "$sz"))…"
 }
 
-xl_file_label() {
-    local d
-    d=$(sed -n 's/.*-\([0-9]\{4\}\)\([0-9]\{2\}\)\([0-9]\{2\}\).*/\3.\2.\1/p' <<<"${1##*/}")
-    [ -n "$d" ] || d=$(date -d "@$(stat -c %Y "$1")" +%d.%m.%Y)
-    echo "$d"
+_xl_label() {
+    local __n="${2##*/}"
+    if [[ "$__n" =~ -([0-9]{4})([0-9]{2})([0-9]{2}) ]]; then
+        printf -v "$1" '%s.%s.%s' "${BASH_REMATCH[3]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[1]}"
+    else
+        printf -v "$1" '%(%d.%m.%Y)T' "$3"
+    fi
 }
 
+xl_file_label() { local r; _xl_label r "$1" "$(stat -c %Y "$1" 2>/dev/null)"; printf '%s' "$r"; }
+
 xl_choose_source() {
-    local dir c f i arch=() items=() total=0
+    local dir c t s f i lbl arch=() sizes=() times=() items=() total=0
     dir=$(logs_host_dir)
-    mapfile -t arch < <(logs_archives "$dir" access.log)
-    for f in "${arch[@]}"; do total=$(( total + $(stat -c %s "$f") )); done
-    [ -f "$dir/access.log" ] && items+=("cur|Текущий access.log|$(ui_size "$(stat -c %s "$dir/access.log")"), пишется сейчас|")
+    while read -r t s f; do
+        arch+=("$f"); sizes+=("$s"); times+=("${t%.*}"); total=$(( total + s ))
+    done < <(find "$dir" -maxdepth 1 -type f -name 'access.log?*' -printf '%T@ %s %p\n' 2>/dev/null | sort -n)
+    if read -r s < <(stat -c %s "$dir/access.log" 2>/dev/null); then
+        _ui_size s "$s"
+        items+=("cur|Текущий access.log|$s, пишется сейчас|")
+    fi
     if [ "${#arch[@]}" -gt 0 ]; then
-        items+=("all|Все файлы сразу|текущий и ${#arch[@]} архивов, $(ui_size "$total"); на больших логах это долго|")
+        _ui_size s "$total"
+        items+=("all|Все файлы сразу|текущий и ${#arch[@]} архивов, $s; на больших логах это долго|")
         items+=("-|архив logrotate")
         for (( i = ${#arch[@]} - 1; i >= 0; i-- )); do
-            f="${arch[$i]}"
-            items+=("$f|Архив от $(xl_file_label "$f")|$(ui_size "$(stat -c %s "$f")")$([[ "$f" == *.gz ]] && echo ", сжат")|")
+            _ui_size s "${sizes[$i]}"
+            [[ "${arch[$i]}" == *.gz ]] && s+=", сжат"
+            _xl_label lbl "${arch[$i]}" "${times[$i]}"
+            items+=("${arch[$i]}|Архив от $lbl|$s|")
         done
     fi
     ui_screen "Логи Xray — источник"
@@ -475,6 +501,7 @@ xl_by_ip() {
     local ip out n first last ncl cnt e f l lt d as
     ui_screen "Логи Xray — поиск по IP"
     ui_input ip "IP клиента" "" valid_ip "IPv4 или IPv6, с которого клиент подключается к ноде" || return 0
+    [[ "$ip" == *:* ]] && ip=$(printf '%s\n' "$ip" | xl_fmt '{ print ip6c($1) }')
     xl_scan_note || return 0
     out=$(xl_scan "$ip" "$XL_IP" -v ip="$ip")
     IFS='|' read -r _ n first last ncl <<<"$(grep '^T|' <<<"$out")"
